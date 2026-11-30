@@ -4,14 +4,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.trino.jdbc.TrinoResultSet;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -93,6 +103,45 @@ class TrinoJdbcInputConnectionIntegrationTest {
       assertEquals("USER_CANCELED", findQuery(monitor, queryId).get().errorCode());
       assertThrows(ExecutionException.class, () -> fetching.get(10, TimeUnit.SECONDS));
     }
+  }
+
+  @Test
+  void sendsSourceAndClientTags() throws Exception {
+    Properties properties =
+        TrinoJdbcInputPlugin.buildProperties(
+            new Properties(),
+            "test",
+            Optional.empty(),
+            Optional.of("embulk-job-123"),
+            List.of("heavy", "daily"));
+
+    String queryId;
+    try (Connection con = DriverManager.getConnection(trino.getJdbcUrl(), properties);
+        ResultSet rs = con.createStatement().executeQuery("SELECT 1")) {
+      rs.next();
+      queryId = rs.unwrap(TrinoResultSet.class).getQueryId();
+    }
+
+    // system.runtime.queries has no column for client tags, so read the session from the REST API.
+    HttpRequest request =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://"
+                        + trino.getHost()
+                        + ":"
+                        + trino.getMappedPort(8080)
+                        + "/v1/query/"
+                        + queryId))
+            .header("X-Trino-User", "test")
+            .build();
+    HttpResponse<String> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, response.statusCode(), response.body());
+    JsonNode session = new ObjectMapper().readTree(response.body()).get("session");
+    assertEquals("embulk-job-123", session.get("source").asText());
+    Set<String> tags = new HashSet<>();
+    session.get("clientTags").forEach(tag -> tags.add(tag.asText()));
+    assertEquals(Set.of("heavy", "daily"), tags);
   }
 
   private static Connection connect() throws SQLException {
