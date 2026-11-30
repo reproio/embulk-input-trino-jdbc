@@ -27,6 +27,8 @@ java -jar /path/to/embulk.jar gem install embulk-input-trino-jdbc
 - **password**: database login password (string, default: "")
 - **catalog**: database catalog (string, default: "")
 - **schema**: database schema (string, default: "")
+- **source**: Trino query source. Resource group selectors can match it with `sourceRegex`. See [Limiting concurrency with resource groups](#limiting-concurrency-with-resource-groups) (string, default: the driver's default)
+- **client_tags**: Trino client tags. Resource group selectors can match them with `clientTags`. A tag must not contain `,` (array of strings, default: [])
 - If you write SQL directly,
   - **query**: SQL to run (string)
   - **use_raw_query_with_incremental**: If true, you can write optimized query using prepared statement by yourself. See [Use incremental loading with raw query](#use-incremental-loading-with-raw-query) for more detail (boolean, default: false)
@@ -48,7 +50,7 @@ java -jar /path/to/embulk.jar gem install embulk-input-trino-jdbc
 - **connect_timeout**: timeout for socket connect. 0 means no timeout. (integer (seconds), default: 300)
 - **socket_timeout**: timeout on network socket operations. 0 means no timeout. (integer (seconds), default: 1800)
 - **ssl**: **Not implemented**. ~~use SSL to connect to the database (string, default: `disable`. `enable` uses SSL without server-side validation nor verify checks the certificate. For compatibility reasons, `true` behaves as `enable` and `false` behaves as `disable`.)~~
-- **options**: extra JDBC properties (hash, default: {})
+- **options**: extra JDBC properties passed to the Trino JDBC driver as connection properties. `user`, `password`, `source`, and `client_tags` take precedence over the same properties here. Versions up to 0.2.0 ignored this option. The driver fails to connect with `Unrecognized connection property` if a key is not a [Trino JDBC parameter](https://trino.io/docs/current/client/jdbc.html#parameter-reference) (hash, default: {})
 - **incremental**: if true, enables incremental loading. See next section for details (boolean, default: false)
 - **incremental_columns**: column names for incremental loading (array of strings, default: use primary keys). Columns of integer types, string types, `datetime` and `timestamp` are supported.
 - **last_record**: values of the last record for incremental loading (array of objects, default: load all records)
@@ -70,6 +72,54 @@ java -jar /path/to/embulk.jar gem install embulk-input-trino-jdbc
 ## Incremental loading
 
 See sub projects of [embulk-input-jdbc](https://github.com/embulk/embulk-input-jdbc/tree/master) such as embulk-input-mysql.
+
+## Limiting concurrency with resource groups
+
+[Trino resource groups](https://trino.io/docs/current/admin/resource-groups.html) can limit the number of queries that run at the same time.
+Set `source` and `client_tags` so that selectors can tell the queries from Embulk apart.
+
+For example, to run at most 10 queries from Embulk in total and at most 2 queries per job, set the source per job:
+
+```yaml
+in:
+  type: trino-jdbc
+  source: embulk-job-123
+  client_tags: [heavy]
+  # ...
+```
+
+and add resource groups and a selector like these to your resource group configuration.
+A named group in `sourceRegex` can be used in the group name, so a subgroup is created for each job.
+Keep the groups and selectors for other queries: a query that matches no selector is rejected.
+
+```json
+{
+  "rootGroups": [
+    {
+      "name": "embulk",
+      "softMemoryLimit": "50%",
+      "hardConcurrencyLimit": 10,
+      "maxQueued": 1000,
+      "subGroups": [
+        {
+          "name": "job-${id}",
+          "softMemoryLimit": "10%",
+          "hardConcurrencyLimit": 2,
+          "maxQueued": 100
+        }
+      ]
+    }
+  ],
+  "selectors": [
+    {
+      "sourceRegex": "embulk-job-(?<id>.+)",
+      "group": "embulk.job-${id}"
+    }
+  ]
+}
+```
+
+Client tags cannot be used in group names. Use them to route a fixed set of categories, e.g. `"clientTags": ["heavy"]`, to a dedicated group.
 
 ## Build
 
