@@ -7,13 +7,20 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.regex.Pattern;
 import org.embulk.config.ConfigException;
 import org.embulk.input.jdbc.AbstractJdbcInputPlugin;
 import org.embulk.input.jdbc.JdbcInputConnection;
 import org.embulk.util.config.Config;
 import org.embulk.util.config.ConfigDefault;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class TrinoJdbcInputPlugin extends AbstractJdbcInputPlugin {
+  private static final Logger logger = LoggerFactory.getLogger(TrinoJdbcInputPlugin.class);
+
+  private static final Pattern SECRET_PROPERTY_NAME =
+      Pattern.compile("password|token|secret", Pattern.CASE_INSENSITIVE);
 
   @Override
   protected JdbcInputConnection newConnection(PluginTask task) throws SQLException {
@@ -27,6 +34,8 @@ public class TrinoJdbcInputPlugin extends AbstractJdbcInputPlugin {
             t.getSource(),
             t.getClientTags());
     String url = buildUrl(t);
+    // Do not use logConnectionProperties of the base class: it masks only `password`.
+    logger.info("Connecting to {} options {}", url, maskSecrets(properties));
     Connection connection = DriverManager.getConnection(url, properties);
     return new TrinoJdbcInputConnection(connection);
   }
@@ -43,16 +52,30 @@ public class TrinoJdbcInputPlugin extends AbstractJdbcInputPlugin {
     properties.setProperty("user", user);
     password.ifPresent(p -> properties.setProperty("password", p));
     source.ifPresent(s -> properties.setProperty("source", s));
-    if (!clientTags.isEmpty()) {
-      for (String tag : clientTags) {
-        // The driver splits clientTags on commas, so a comma would split one tag into two.
-        if (tag.contains(",")) {
-          throw new ConfigException("client_tags must not contain ',': " + tag);
-        }
+    for (String tag : clientTags) {
+      // The driver splits clientTags on commas, so a comma would split one tag into two.
+      if (tag.contains(",")) {
+        throw new ConfigException("client_tags must not contain ',': " + tag);
       }
+    }
+    if (!clientTags.isEmpty()) {
       properties.setProperty("clientTags", String.join(",", clientTags));
     }
     return properties;
+  }
+
+  // Returns a copy for logging. `options` can carry secrets such as accessToken and
+  // SSLKeyStorePassword, so mask every property whose name looks like a secret.
+  static Properties maskSecrets(Properties properties) {
+    Properties masked = new Properties();
+    for (String name : properties.stringPropertyNames()) {
+      if (SECRET_PROPERTY_NAME.matcher(name).find()) {
+        masked.setProperty(name, "***");
+      } else {
+        masked.setProperty(name, properties.getProperty(name));
+      }
+    }
+    return masked;
   }
 
   // Build URL such as `jdbc:trino://${host}:${port}/${catalog}/${schema}`

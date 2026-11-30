@@ -100,6 +100,42 @@ class TrinoJdbcInputPluginTest {
     assertEquals(properties(Map.of("SSL", "true")), options);
   }
 
+  @Test
+  void masksSecretsForLogging() {
+    Properties actual =
+        TrinoJdbcInputPlugin.maskSecrets(
+            properties(
+                Map.of(
+                    "user", "u",
+                    "password", "p",
+                    "accessToken", "t",
+                    "SSLKeyStorePassword", "k",
+                    "clientSecret", "c",
+                    "source", "embulk-job-1",
+                    "clientTags", "heavy")));
+
+    assertEquals(
+        properties(
+            Map.of(
+                "user", "u",
+                "password", "***",
+                "accessToken", "***",
+                "SSLKeyStorePassword", "***",
+                "clientSecret", "***",
+                "source", "embulk-job-1",
+                "clientTags", "heavy")),
+        actual);
+  }
+
+  @Test
+  void maskSecretsDoesNotMutateInput() {
+    Properties input = properties(Map.of("password", "p"));
+
+    TrinoJdbcInputPlugin.maskSecrets(input);
+
+    assertEquals(properties(Map.of("password", "p")), input);
+  }
+
   private static Properties properties(Map<String, String> map) {
     Properties p = new Properties();
     p.putAll(map);
