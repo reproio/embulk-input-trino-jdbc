@@ -1,17 +1,29 @@
 package com.reproio.embulk.input.trino;
 
+import static com.reproio.embulk.input.trino.PluginTasks.taskOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.trino.jdbc.TrinoResultSet;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -95,8 +107,49 @@ class TrinoJdbcInputConnectionIntegrationTest {
     }
   }
 
+  @Test
+  void sendsSourceAndClientTags() throws Exception {
+    Properties properties =
+        TrinoJdbcInputPlugin.buildProperties(
+            taskOf(
+                Map.of(
+                    "user", "test",
+                    "source", "embulk-job-123",
+                    "client_tags", List.of("heavy", "daily"))));
+
+    String queryId;
+    try (Connection con = DriverManager.getConnection(trino.getJdbcUrl(), properties);
+        ResultSet rs = con.createStatement().executeQuery("SELECT 1")) {
+      rs.next();
+      queryId = rs.unwrap(TrinoResultSet.class).getQueryId();
+    }
+
+    JsonNode session = fetchQuerySession(queryId);
+    assertEquals("embulk-job-123", session.path("source").asText(), session.toString());
+    Set<String> tags = new HashSet<>();
+    session.path("clientTags").forEach(tag -> tags.add(tag.asText()));
+    assertEquals(Set.of("heavy", "daily"), tags, session.toString());
+  }
+
   private static Connection connect() throws SQLException {
     return DriverManager.getConnection(trino.getJdbcUrl(), "test", null);
+  }
+
+  // system.runtime.queries has no column for client tags, so read the session from the REST API.
+  private static JsonNode fetchQuerySession(String queryId) throws Exception {
+    URI queryInfoUrl =
+        URI.create(
+            String.format(
+                "http://%s:%d/v1/query/%s", trino.getHost(), trino.getMappedPort(8080), queryId));
+    HttpRequest request =
+        HttpRequest.newBuilder(queryInfoUrl)
+            .header("X-Trino-User", "test")
+            .timeout(Duration.ofSeconds(30))
+            .build();
+    HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, response.statusCode(), response.body());
+    return new ObjectMapper().readTree(response.body()).path("session");
   }
 
   // Returns the ID of the running query. If the query does not start, attaches the failure of
