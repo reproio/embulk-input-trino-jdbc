@@ -1,22 +1,25 @@
 package com.reproio.embulk.input.trino;
 
+import static com.reproio.embulk.input.trino.PluginTasks.taskOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.reproio.embulk.input.trino.TrinoJdbcInputPlugin.TrinoJdbcPluginTask;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Properties;
 import org.embulk.config.ConfigException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TrinoJdbcInputPluginTest {
 
   @Test
-  void setsUserAndPasswordOnly() {
-    Properties actual =
-        TrinoJdbcInputPlugin.buildProperties(
-            new Properties(), "u", Optional.empty(), Optional.empty(), List.of());
+  void setsOnlyUserByDefault() {
+    Properties actual = TrinoJdbcInputPlugin.buildProperties(taskOf(Map.of("user", "u")));
 
     assertEquals(properties(Map.of("user", "u")), actual);
   }
@@ -24,8 +27,7 @@ class TrinoJdbcInputPluginTest {
   @Test
   void setsPassword() {
     Properties actual =
-        TrinoJdbcInputPlugin.buildProperties(
-            new Properties(), "u", Optional.of("p"), Optional.empty(), List.of());
+        TrinoJdbcInputPlugin.buildProperties(taskOf(Map.of("user", "u", "password", "p")));
 
     assertEquals(properties(Map.of("user", "u", "password", "p")), actual);
   }
@@ -34,11 +36,11 @@ class TrinoJdbcInputPluginTest {
   void setsSourceAndClientTags() {
     Properties actual =
         TrinoJdbcInputPlugin.buildProperties(
-            new Properties(),
-            "u",
-            Optional.empty(),
-            Optional.of("embulk-job-123"),
-            List.of("heavy", "daily"));
+            taskOf(
+                Map.of(
+                    "user", "u",
+                    "source", "embulk-job-123",
+                    "client_tags", List.of("heavy", "daily"))));
 
     assertEquals(
         properties(Map.of("user", "u", "source", "embulk-job-123", "clientTags", "heavy,daily")),
@@ -49,7 +51,7 @@ class TrinoJdbcInputPluginTest {
   void passesOptionsThrough() {
     Properties actual =
         TrinoJdbcInputPlugin.buildProperties(
-            properties(Map.of("SSL", "true")), "u", Optional.empty(), Optional.empty(), List.of());
+            taskOf(Map.of("user", "u", "options", Map.of("SSL", "true"))));
 
     assertEquals(properties(Map.of("user", "u", "SSL", "true")), actual);
   }
@@ -58,11 +60,16 @@ class TrinoJdbcInputPluginTest {
   void dedicatedKeysOverrideOptions() {
     Properties actual =
         TrinoJdbcInputPlugin.buildProperties(
-            properties(Map.of("user", "x", "source", "s", "clientTags", "t")),
-            "u",
-            Optional.empty(),
-            Optional.of("embulk-job-1"),
-            List.of("heavy"));
+            taskOf(
+                Map.of(
+                    "user",
+                    "u",
+                    "source",
+                    "embulk-job-1",
+                    "client_tags",
+                    List.of("heavy"),
+                    "options",
+                    Map.of("user", "x", "source", "s", "clientTags", "t"))));
 
     assertEquals(
         properties(Map.of("user", "u", "source", "embulk-job-1", "clientTags", "heavy")), actual);
@@ -72,59 +79,60 @@ class TrinoJdbcInputPluginTest {
   void keepsOptionsWhenDedicatedKeysUnset() {
     Properties actual =
         TrinoJdbcInputPlugin.buildProperties(
-            properties(Map.of("source", "s", "clientTags", "t")),
-            "u",
-            Optional.empty(),
-            Optional.empty(),
-            List.of());
+            taskOf(Map.of("user", "u", "options", Map.of("source", "s", "clientTags", "t"))));
 
     assertEquals(properties(Map.of("user", "u", "source", "s", "clientTags", "t")), actual);
   }
 
-  @Test
-  void rejectsTagWithComma() {
-    assertThrows(
-        ConfigException.class,
-        () ->
-            TrinoJdbcInputPlugin.buildProperties(
-                new Properties(), "u", Optional.empty(), Optional.empty(), List.of("a,b")));
+  // The driver would split, trim, or drop these tags.
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"a,b", "", " ", " a", "a "})
+  void rejectsTagTheDriverWouldChange(String tag) {
+    // Build the task outside assertThrows so that a config parsing error fails the test.
+    TrinoJdbcPluginTask task = taskOf(Map.of("client_tags", Collections.singletonList(tag)));
+
+    assertThrows(ConfigException.class, () -> TrinoJdbcInputPlugin.buildProperties(task));
   }
 
-  @Test
-  void doesNotMutateOptions() {
-    Properties options = properties(Map.of("SSL", "true"));
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "password",
+        "accessToken",
+        "SSLKeyStorePassword",
+        "SSLTrustStorePassword",
+        "extraCredentials",
+        "extraHeaders",
+        // The log is written before the driver rejects a misspelled key.
+        "AccessToken",
+        // Names that say they are secrets.
+        "clientSecret",
+        "somePassword"
+      })
+  void masksSecret(String name) {
+    Properties actual = TrinoJdbcInputPlugin.maskSecrets(properties(Map.of(name, "v")));
 
-    TrinoJdbcInputPlugin.buildProperties(
-        options, "u", Optional.of("p"), Optional.of("s"), List.of("heavy"));
-
-    assertEquals(properties(Map.of("SSL", "true")), options);
+    assertEquals(properties(Map.of(name, "***")), actual);
   }
 
-  @Test
-  void masksSecretsForLogging() {
-    Properties actual =
-        TrinoJdbcInputPlugin.maskSecrets(
-            properties(
-                Map.of(
-                    "user", "u",
-                    "password", "p",
-                    "accessToken", "t",
-                    "SSLKeyStorePassword", "k",
-                    "clientSecret", "c",
-                    "source", "embulk-job-1",
-                    "clientTags", "heavy")));
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "user",
+        "source",
+        "clientTags",
+        "SSL",
+        "sessionProperties",
+        // Contain `token` or `credential`, but are not secrets.
+        "traceToken",
+        "externalAuthenticationTokenCache",
+        "KerberosCredentialCachePath"
+      })
+  void showsNonSecret(String name) {
+    Properties actual = TrinoJdbcInputPlugin.maskSecrets(properties(Map.of(name, "v")));
 
-    assertEquals(
-        properties(
-            Map.of(
-                "user", "u",
-                "password", "***",
-                "accessToken", "***",
-                "SSLKeyStorePassword", "***",
-                "clientSecret", "***",
-                "source", "embulk-job-1",
-                "clientTags", "heavy")),
-        actual);
+    assertEquals(properties(Map.of(name, "v")), actual);
   }
 
   @Test

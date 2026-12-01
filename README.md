@@ -27,8 +27,8 @@ java -jar /path/to/embulk.jar gem install embulk-input-trino-jdbc
 - **password**: database login password (string, default: "")
 - **catalog**: database catalog (string, default: "")
 - **schema**: database schema (string, default: "")
-- **source**: Trino query source. Resource group selectors can match it with `sourceRegex`. See [Limiting concurrency with resource groups](#limiting-concurrency-with-resource-groups) (string, default: the driver's default)
-- **client_tags**: Trino client tags. Resource group selectors can match them with `clientTags`. A tag must not contain `,` (array of strings, default: [])
+- **source**: Trino query source. Resource group selectors can match it with `source`. See [Limiting concurrency with resource groups](#limiting-concurrency-with-resource-groups) (string, default: the driver's default)
+- **client_tags**: Trino client tags. Resource group selectors can match them with `clientTags`. A tag must not be empty, contain `,`, or start or end with whitespace (array of strings, default: [])
 - If you write SQL directly,
   - **query**: SQL to run (string)
   - **use_raw_query_with_incremental**: If true, you can write optimized query using prepared statement by yourself. See [Use incremental loading with raw query](#use-incremental-loading-with-raw-query) for more detail (boolean, default: false)
@@ -50,7 +50,10 @@ java -jar /path/to/embulk.jar gem install embulk-input-trino-jdbc
 - **connect_timeout**: timeout for socket connect. 0 means no timeout. (integer (seconds), default: 300)
 - **socket_timeout**: timeout on network socket operations. 0 means no timeout. (integer (seconds), default: 1800)
 - **ssl**: **Not implemented**. ~~use SSL to connect to the database (string, default: `disable`. `enable` uses SSL without server-side validation nor verify checks the certificate. For compatibility reasons, `true` behaves as `enable` and `false` behaves as `disable`.)~~
-- **options**: extra JDBC properties passed to the Trino JDBC driver as connection properties. `user`, `password`, `source`, and `client_tags` take precedence over the same properties here. Versions up to 0.2.0 ignored this option. The driver fails to connect with `Unrecognized connection property` if a key is not a [Trino JDBC parameter](https://trino.io/docs/current/client/jdbc.html#parameter-reference) (hash, default: {})
+- **options**: extra JDBC properties passed to the Trino JDBC driver as connection properties (hash, default: {})
+  - Keys must be [Trino JDBC parameters](https://trino.io/docs/current/client/jdbc.html#parameter-reference). The driver fails to connect with `Unrecognized connection property` otherwise.
+  - `user` always overrides `user` here because it has a default. If `password`, `source`, or `client_tags` is set, it overrides `password`, `source`, or `clientTags` here, respectively.
+  - Versions up to 0.2.0 ignored this option.
 - **incremental**: if true, enables incremental loading. See next section for details (boolean, default: false)
 - **incremental_columns**: column names for incremental loading (array of strings, default: use primary keys). Columns of integer types, string types, `datetime` and `timestamp` are supported.
 - **last_record**: values of the last record for incremental loading (array of objects, default: load all records)
@@ -89,7 +92,7 @@ in:
 ```
 
 and add resource groups and a selector like these to your resource group configuration.
-A named group in `sourceRegex` can be used in the group name, so a subgroup is created for each job.
+A named group in the `source` regular expression can be used in the group name, so a subgroup is created for each job.
 Keep the groups and selectors for other queries: a query that matches no selector is rejected.
 
 ```json
@@ -112,7 +115,7 @@ Keep the groups and selectors for other queries: a query that matches no selecto
   ],
   "selectors": [
     {
-      "sourceRegex": "embulk-job-(?<id>.+)",
+      "source": "embulk-job-(?<id>.+)",
       "group": "embulk.job-${id}"
     }
   ]
