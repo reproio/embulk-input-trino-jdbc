@@ -15,7 +15,7 @@ java {
 }
 
 group = "com.reproio.embulk"
-version = "0.2.0"
+version = "0.3.0"
 description = "Trino JDBC input plugin for Embulk loads records from Trino"
 val projectUrl = "https://github.com/reproio/embulk-input-trino-jdbc"
 
