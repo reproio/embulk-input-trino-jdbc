@@ -79,17 +79,26 @@ public class TrinoJdbcInputPlugin extends AbstractJdbcInputPlugin {
   // the driver would split, change, or drop.
   private static void validateClientTags(List<String> tags) {
     for (String tag : tags) {
-      if (tag == null || tag.isBlank()) {
+      if (tag == null || tag.codePoints().allMatch(TrinoJdbcInputPlugin::isTrimmedByDriver)) {
         throw new ConfigException("client_tags must not contain an empty tag");
       }
       if (tag.contains(",")) {
         throw new ConfigException("client_tags must not contain ',': " + tag);
       }
-      if (!tag.equals(tag.strip())) {
+      if (isTrimmedByDriver(tag.codePointAt(0))
+          || isTrimmedByDriver(tag.codePointBefore(tag.length()))) {
         throw new ConfigException(
             "client_tags must not start or end with whitespace: '" + tag + "'");
       }
     }
+  }
+
+  // The driver trims with Guava's CharMatcher.whitespace(), which also matches no-break spaces
+  // such as U+00A0 and NEL (U+0085). String.strip() does not trim them, so check them here.
+  static boolean isTrimmedByDriver(int codePoint) {
+    return Character.isWhitespace(codePoint)
+        || Character.isSpaceChar(codePoint)
+        || codePoint == 0x0085;
   }
 
   // Returns a copy for logging, with every property whose name looks like a secret masked.

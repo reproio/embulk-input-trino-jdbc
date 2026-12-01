@@ -28,7 +28,7 @@ java -jar /path/to/embulk.jar gem install embulk-input-trino-jdbc
 - **catalog**: database catalog (string, default: "")
 - **schema**: database schema (string, default: "")
 - **source**: Trino query source. Resource group selectors can match it with `source`. See [Limiting concurrency with resource groups](#limiting-concurrency-with-resource-groups) (string, default: the driver's default)
-- **client_tags**: Trino client tags. Resource group selectors can match them with `clientTags`. A tag must not be empty, contain `,`, or start or end with whitespace (array of strings, default: [])
+- **client_tags**: Trino client tags. Resource group selectors can match them with `clientTags`. A tag must not be empty, contain `,`, or start or end with whitespace, including no-break spaces (array of strings, default: [])
 - If you write SQL directly,
   - **query**: SQL to run (string)
   - **use_raw_query_with_incremental**: If true, you can write optimized query using prepared statement by yourself. See [Use incremental loading with raw query](#use-incremental-loading-with-raw-query) for more detail (boolean, default: false)

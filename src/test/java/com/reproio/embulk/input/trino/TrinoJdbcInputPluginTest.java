@@ -3,8 +3,10 @@ package com.reproio.embulk.input.trino;
 import static com.reproio.embulk.input.trino.PluginTasks.taskOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.reproio.embulk.input.trino.TrinoJdbcInputPlugin.TrinoJdbcPluginTask;
+import io.trino.jdbc.$internal.guava.base.CharMatcher;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -87,12 +89,49 @@ class TrinoJdbcInputPluginTest {
   // The driver would split, trim, or drop these tags.
   @ParameterizedTest
   @NullSource
-  @ValueSource(strings = {"a,b", "", " ", " a", "a "})
+  @ValueSource(
+      strings = {
+        "a,b",
+        "",
+        " ",
+        " a",
+        "a ",
+        // No-break spaces and NEL, which String.strip() does not trim but the driver does.
+        " ",
+        " a",
+        "a ",
+        " a",
+        "a ",
+        "\u0085a"
+      })
   void rejectsTagTheDriverWouldChange(String tag) {
     // Build the task outside assertThrows so that a config parsing error fails the test.
     TrinoJdbcPluginTask task = taskOf(Map.of("client_tags", Collections.singletonList(tag)));
 
     assertThrows(ConfigException.class, () -> TrinoJdbcInputPlugin.buildProperties(task));
+  }
+
+  // The driver trims only the ends of a tag.
+  @Test
+  void acceptsTagWithInnerWhitespace() {
+    Properties actual =
+        TrinoJdbcInputPlugin.buildProperties(
+            taskOf(Map.of("user", "u", "client_tags", List.of("a b", "c d"))));
+
+    assertEquals(properties(Map.of("user", "u", "clientTags", "a b,c d")), actual);
+  }
+
+  // Fails if a driver upgrade changes which characters the driver trims from tags. The driver uses
+  // its shaded Guava, so refer to it only from tests.
+  @Test
+  void checksEveryCharacterTheDriverTrims() {
+    CharMatcher driverWhitespace = CharMatcher.whitespace();
+    for (int c = Character.MIN_VALUE; c <= Character.MAX_VALUE; c++) {
+      if (driverWhitespace.matches((char) c)) {
+        assertTrue(
+            TrinoJdbcInputPlugin.isTrimmedByDriver(c), String.format("U+%04X is not checked", c));
+      }
+    }
   }
 
   @ParameterizedTest
