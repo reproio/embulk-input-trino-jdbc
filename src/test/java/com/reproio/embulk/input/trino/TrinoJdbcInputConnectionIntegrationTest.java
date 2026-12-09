@@ -131,6 +131,39 @@ class TrinoJdbcInputConnectionIntegrationTest {
     assertEquals(Set.of("heavy", "daily"), tags, session.toString());
   }
 
+  // The README suggests limiting the execution time with sessionProperties in options, while
+  // socket_timeout limits the run time including the queue wait. Both must reach Trino.
+  @Test
+  void sendsExecutionTimeLimitAlongWithQueryTimeout() throws Exception {
+    Properties properties =
+        TrinoJdbcInputPlugin.buildProperties(
+            taskOf(
+                Map.of(
+                    "user",
+                    "test",
+                    "options",
+                    Map.of("sessionProperties", "query_max_execution_time:30m"))));
+
+    String queryId;
+    try (TrinoJdbcInputConnection con =
+            new TrinoJdbcInputConnection(
+                DriverManager.getConnection(trino.getJdbcUrl(), properties));
+        BatchSelect cursor =
+            con.newSelectCursor(new PreparedQuery("SELECT 1", List.of()), List.of(), 1000, 7200);
+        ResultSet rs = cursor.fetch()) {
+      rs.next();
+      queryId = rs.unwrap(TrinoResultSet.class).getQueryId();
+    }
+
+    JsonNode systemProperties = fetchQuerySession(queryId).path("systemProperties");
+    assertEquals(
+        "30m",
+        systemProperties.path("query_max_execution_time").asText(),
+        systemProperties.toString());
+    assertEquals(
+        "7200s", systemProperties.path("query_max_run_time").asText(), systemProperties.toString());
+  }
+
   private static Connection connect() throws SQLException {
     return DriverManager.getConnection(trino.getJdbcUrl(), "test", null);
   }

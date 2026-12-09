@@ -27,8 +27,8 @@ java -jar /path/to/embulk.jar gem install embulk-input-trino-jdbc
 - **password**: database login password (string, default: "")
 - **catalog**: database catalog (string, default: "")
 - **schema**: database schema (string, default: "")
-- **source**: Trino query source. Resource group selectors can match it with `source`. See [Limiting concurrency with resource groups](#limiting-concurrency-with-resource-groups) (string, default: the driver's default)
-- **client_tags**: Trino client tags. Resource group selectors can match them with `clientTags`. A tag must not be empty, contain `,`, or start or end with whitespace, including no-break spaces (array of strings, default: [])
+- **source**: Trino query source. Resource group selectors can match it with `source`. It must consist of printable ASCII characters and must not be empty or start or end with a space, because it is sent in an HTTP header. See [Limiting concurrency with resource groups](#limiting-concurrency-with-resource-groups) (string, default: the driver's default)
+- **client_tags**: Trino client tags. Resource group selectors can match them with `clientTags`. A tag must consist of printable ASCII characters and must not be empty, contain `,`, or start or end with a space (array of strings, default: [])
 - If you write SQL directly,
   - **query**: SQL to run (string)
   - **use_raw_query_with_incremental**: If true, you can write optimized query using prepared statement by yourself. See [Use incremental loading with raw query](#use-incremental-loading-with-raw-query) for more detail (boolean, default: false)
@@ -48,7 +48,7 @@ java -jar /path/to/embulk.jar gem install embulk-input-trino-jdbc
     - It uses a client-side built statement and fetches all rows at once. This may cause OutOfMemoryError.
     - Internally, `useCursorFetch=false` is used and `java.sql.Statement.setFetchSize` is not set.
 - **connect_timeout**: timeout for socket connect. 0 means no timeout. (integer (seconds), default: 300)
-- **socket_timeout**: timeout on network socket operations. 0 means no timeout. (integer (seconds), default: 1800)
+- **socket_timeout**: timeout on network socket operations. 0 means no timeout. It is also sent to Trino as the `query_max_run_time` session property, which includes the time a query waits in a resource group queue. (integer (seconds), default: 1800)
 - **ssl**: **Not implemented**. ~~use SSL to connect to the database (string, default: `disable`. `enable` uses SSL without server-side validation nor verify checks the certificate. For compatibility reasons, `true` behaves as `enable` and `false` behaves as `disable`.)~~
 - **options**: extra JDBC properties passed to the Trino JDBC driver as connection properties (hash, default: {})
   - Keys must be [Trino JDBC parameters](https://trino.io/docs/current/client/jdbc.html#parameter-reference). The driver fails to connect with `Unrecognized connection property` otherwise.
@@ -123,6 +123,24 @@ Keep the groups and selectors for other queries: a query that matches no selecto
 ```
 
 Client tags cannot be used in group names. Use them to route a fixed set of categories, e.g. `"clientTags": ["heavy"]`, to a dedicated group.
+
+Raise `socket_timeout` when you limit concurrency.
+The plugin sends `socket_timeout` as the `query_max_run_time` session property, and Trino counts the time a query waits in the queue against it.
+For example, with the default of 1800 seconds, a query that waits 20 minutes in the queue and then runs for 11 minutes fails with `EXCEEDED_TIME_LIMIT`.
+Set `socket_timeout` to cover both the longest expected wait and the run time.
+
+To keep a limit on the time a query actually runs, also set `query_max_execution_time`, which does not include the queue wait, with `sessionProperties` in `options`:
+
+```yaml
+in:
+  type: trino-jdbc
+  # Limits the time from when the query is created, including the queue wait.
+  socket_timeout: 7200
+  options:
+    # Limits only the time the query runs.
+    sessionProperties: "query_max_execution_time:30m"
+  # ...
+```
 
 ## Build
 
