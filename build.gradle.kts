@@ -15,7 +15,7 @@ java {
 }
 
 group = "com.reproio.embulk"
-version = "0.2.0"
+version = "0.3.0"
 description = "Trino JDBC input plugin for Embulk loads records from Trino"
 val projectUrl = "https://github.com/reproio/embulk-input-trino-jdbc"
 
@@ -43,6 +43,8 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("org.testcontainers:testcontainers-trino:2.0.5")
+    // The same version as embulk-util-config uses. trino-jdbc shades its own copy.
+    testImplementation("com.fasterxml.jackson.core:jackson-databind:2.6.7")
     testRuntimeOnly("org.slf4j:slf4j-simple:2.0.7")
 }
 
